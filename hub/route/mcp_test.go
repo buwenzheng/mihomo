@@ -194,3 +194,19 @@ func TestMCPToolStatusCall(t *testing.T) {
 		t.Fatalf("status missing mode: %v", payload)
 	}
 }
+
+func TestMCPNormalizeConfig(t *testing.T) {
+	in := []byte("port: 4780\nsocks-port: 4781\nproxies: []\n")
+	out := string(mcpNormalizeConfig(in))
+	if !strings.Contains(out, "port: 7890\n") || !strings.Contains(out, "socks-port: 7891\n") {
+		t.Fatalf("ports not normalized: %q", out)
+	}
+	if strings.Contains(out, "4780") || strings.Contains(out, "4781") {
+		t.Fatalf("old ports still present: %q", out)
+	}
+	// Missing port keys are appended so the compose port mapping keeps working.
+	out = string(mcpNormalizeConfig([]byte("proxies: []")))
+	if !strings.Contains(out, "port: 7890\n") || !strings.Contains(out, "socks-port: 7891\n") {
+		t.Fatalf("ports not appended: %q", out)
+	}
+}

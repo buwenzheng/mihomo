@@ -9,6 +9,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -841,9 +842,38 @@ func mcpDownloadConfig(ctx context.Context, url string) ([]byte, error) {
 	return b, nil
 }
 
+var (
+	mcpPortLineRe      = regexp.MustCompile(`(?m)^port:.*$`)
+	mcpSocksPortLineRe = regexp.MustCompile(`(?m)^socks-port:.*$`)
+)
+
+// mcpNormalizeConfig pins the inbound ports to the ones mapped by the NAS
+// compose file (7890 http / 7891 socks), so subscription updates that ship
+// different port numbers cannot silently break the port mapping.
+func mcpNormalizeConfig(content []byte) []byte {
+	if mcpPortLineRe.Match(content) {
+		content = mcpPortLineRe.ReplaceAll(content, []byte("port: 7890"))
+	} else {
+		if len(content) > 0 && content[len(content)-1] != '\n' {
+			content = append(content, '\n')
+		}
+		content = append(content, []byte("port: 7890\n")...)
+	}
+	if mcpSocksPortLineRe.Match(content) {
+		content = mcpSocksPortLineRe.ReplaceAll(content, []byte("socks-port: 7891"))
+	} else {
+		if len(content) > 0 && content[len(content)-1] != '\n' {
+			content = append(content, '\n')
+		}
+		content = append(content, []byte("socks-port: 7891\n")...)
+	}
+	return content
+}
+
 // mcpApplyConfigContent validates content, backs up the current config file,
 // writes the new content atomically and hot-applies it.
 func mcpApplyConfigContent(content []byte) (string, error) {
+	content = mcpNormalizeConfig(content)
 	if !bytes.Contains(content, []byte("proxies:")) && !bytes.Contains(content, []byte("proxy-providers:")) {
 		return "", fmt.Errorf("invalid config: missing proxies: or proxy-providers: section")
 	}
