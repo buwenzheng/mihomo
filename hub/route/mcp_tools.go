@@ -16,6 +16,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/common/utils"
+	mihomoHttp "github.com/metacubex/mihomo/component/http"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -24,7 +25,6 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 
-	"github.com/metacubex/http"
 	"github.com/miekg/dns"
 )
 
@@ -818,18 +818,16 @@ func mcpToolUpdateSubscription(ctx context.Context, raw json.RawMessage) (any, e
 }
 
 func mcpDownloadConfig(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "clash.meta")
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	// Use mihomo's own HTTP client: stdlib net/http would go through
+	// net.DefaultResolver, which mihomo deliberately turns into a fatal error.
+	resp, err := mihomoHttp.HttpRequest(ctx, url, "GET", nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("download failed: %s", resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
