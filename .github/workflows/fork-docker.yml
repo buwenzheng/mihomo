@@ -1,0 +1,61 @@
+name: fork-docker
+
+on:
+  push:
+    branches: [fork]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          # If standard Go 1.26 fails, switch back to upstream's custom toolchain:
+          # go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
+
+      - name: Go vet
+        run: go vet ./hub/...
+
+      - name: Build linux binaries for docker
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME,,}-$(git rev-parse --short HEAD)"
+          BUILDTIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          mkdir -p bin
+          echo "$VERSION" > bin/version.txt
+          LDFLAGS="-extldflags --static -X 'github.com/metacubex/mihomo/constant.Version=${VERSION}' -X 'github.com/metacubex/mihomo/constant.BuildTime=${BUILDTIME}' -w -s -buildid="
+          GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o /tmp/mihomo-amd64 .
+          gzip -c /tmp/mihomo-amd64 > "bin/mihomo-linux-amd64-v1-${VERSION}.gz"
+          GOOS=linux GOARCH=arm64 go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o /tmp/mihomo-arm64 .
+          gzip -c /tmp/mihomo-arm64 > "bin/mihomo-linux-arm64-${VERSION}.gz"
+          ls -la bin/
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/mihomo:latest
+            ghcr.io/${{ github.repository_owner }}/mihomo:sha-${{ github.sha }}
